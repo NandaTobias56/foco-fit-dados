@@ -25,12 +25,13 @@ flowchart LR
 | Camada | O que foi construído | Ferramentas | Onde está |
 | --- | --- | --- | --- |
 | Coleta | Contrato de eventos versionado (v1 e v2): telas, cadastro, refeições, treino, avisos, experimento | JSON, contrato em Markdown | [`analytics/docs/contrato-eventos.md`](analytics/docs/contrato-eventos.md) |
-| Banco operacional | Modelo relacional (perfis, vínculos, planos, avaliações, eventos), 6 migrações versionadas, regras de acesso por linha, funções do painel do profissional | PostgreSQL, Supabase, SQL | [`supabase/migrations`](supabase/migrations) |
-| Testes do banco | 117 checagens das regras de acesso rodando num Postgres em memória | PGlite, GitHub Actions | [`supabase/tests`](supabase/tests) |
+| Banco operacional | Modelo relacional (perfis, vínculos, planos, avaliações, eventos), 7 migrações versionadas, regras de acesso por linha, funções do painel do profissional e do risco de abandono | PostgreSQL, Supabase, SQL | [`supabase/migrations`](supabase/migrations) |
+| Testes do banco | 131 checagens das regras de acesso rodando num Postgres em memória | PGlite, GitHub Actions | [`supabase/tests`](supabase/tests) |
 | Dados simulados | 500 alunos e 20 profissionais em 6 meses, com perfis de comportamento e semente fixa | Python, pandas, NumPy, PyArrow, pytest | [`analytics/synthetic`](analytics/synthetic) |
 | Lakehouse | Bronze, prata e ouro, checagens de qualidade, job agendado como código | Databricks, Unity Catalog, Delta Lake, PySpark, Spark SQL, Asset Bundles | [`analytics/databricks`](analytics/databricks) |
 | Modelagem | Modelo estrela: `fato_aluno_dia`, fatos de refeição, treino, cardio, água e peso; dimensões de aluno, data, profissional e tipo de treino | Modelagem dimensional | [`03_ouro.py`](analytics/databricks/notebooks/03_ouro.py) |
 | Análise | KPIs, funil de ativação, jornada a partir da notificação, sequência de dias (gaps and islands), teste A/B com Welch e CUPED | SQL com funções de janela, Python | [`case_funil_jornada.sql`](analytics/databricks/sql/case_funil_jornada.sql) |
+| Retenção e churn | Coortes, curva de sobrevivência (Kaplan-Meier com censura), modelo de risco de abandono validado fora do tempo e **colocado em produção no app**: os coeficientes vão para o Supabase e cada personal vê o risco e o motivo dos próprios alunos | PySpark, scikit-learn, MLflow, SQL | [`08_retencao.py`](analytics/databricks/notebooks/08_retencao.py) |
 | Governança | Pseudonimização do aluno com hash e sal em secret scope, dado sintético sempre separado do real, LGPD | Databricks secrets, RLS | [`analytics/docs/arquitetura.md`](analytics/docs/arquitetura.md) |
 
 ## Principais achados
@@ -43,6 +44,9 @@ Com os 500 alunos simulados (os padrões foram embutidos no gerador para testar 
 | A primeira sequência de 7 dias separa quem fica de quem sai | Abandono de 21% (chegou a 7 dias) contra 53% (nunca chegou) | Meta de ativação: a primeira semana completa |
 | Ter um personal vinculado se associa a mais retenção | 86% contra 74% ativos na semana 4 | Convidar para vincular um personal na semana 2 e medir com teste |
 | Tocar no aviso e só abrir o app costuma terminar sem ação | 62% a 66% das sessões de treino, água e lembrete | Botão de ação direto no aviso |
+| 61% dos abandonos acontecem no primeiro mês | Curva de sobrevivência: 72% seguem no dia 120 com personal ou nutri, contra 36% sem | Oferecer acompanhamento já na 1ª semana e medir com teste |
+| Quem tinha 0 dias seguidos no fim da semana some cerca de 75 vezes mais nas 2 semanas seguintes do que quem tinha 7 ou mais | 8,6% contra 0,1% | Avisos para recomeçar a sequência no dia seguinte a uma falha |
+| O modelo de risco acha a maioria de quem vai sumir olhando só para 20% da base | 66% dos abandonos no top 20% (AUC 0,83 em semanas que ele não viu) | Lista semanal de contato para cada personal, já dentro do app |
 | Teste A/B do botão "Fechar o dia" no aviso das 21 h | −3,2 ± 4,3 pontos (efeito mínimo detectável: 6,1) | Inconclusivo: não lançar e recalcular a amostra |
 
 Os números de associação são correlações. Por isso cada recomendação vem com um teste A/B para confirmar.
