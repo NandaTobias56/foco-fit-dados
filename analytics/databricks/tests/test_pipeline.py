@@ -223,3 +223,18 @@ def test_tagueamento_aponta_rejeitados_e_duplicados(lake):
     assert c["rejeitados"].valor == pytest.approx(2 / 29) and c["rejeitados"].status == "alerta"
     assert c["duplicados"].valor == pytest.approx(2 / 29) and c["duplicados"].status == "alerta"
     assert c["props_incompletas"].status == "ok" and c["sem_sessao"].status == "ok"
+
+
+def test_retencao_so_alunos_ativados(lake):
+    r = {x.aluno_hash: x for x in lake.table("foco_fit_ouro.retencao_aluno").collect()}
+    assert _hash(lake, B) not in r                       # só abriu o app: não foi ativado
+    # dia 3 só teve eventos rejeitados, então são 6 dias ativos na 1ª semana
+    a = r[_hash(lake, A)]
+    assert str(a.ultimo_dia_ativo) == "2026-06-22" and not a.abandonou
+    assert a.dias_ativos_semana1 == 6 and a.seg_semana1 == "5 a 7 dias" and a.tem_personal
+
+
+def test_modelo_pulado_com_poucos_dados(lake):
+    m = lake.table("foco_fit_ouro.churn_modelo_metricas").collect()
+    assert [(x.metrica, x.valor) for x in m] == [("pulado", 1.0)]
+    assert lake.table("foco_fit_ouro.churn_risco_atual").count() == 0

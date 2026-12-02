@@ -155,6 +155,37 @@ check(ps.reduce((s, r) => s + r.dias_registrados, 0) === (await rows(P, "select 
 check(ps.some(r => r.peso !== null && Number(r.peso) === 72), "série semanal traz o peso da semana");
 check((await rows(X, "select * from painel_alunos()")).length === 0, "admin não vê painel de alunos");
 
+// retenção: risco de abandono (modelo do lakehouse rodando no banco)
+{
+  const [rk] = await rows(P, "select * from risco_alunos()");
+  check(rk && rk.aluno_id === A, "risco_alunos traz o aluno vinculado ao personal");
+  check(rk.dias_registrados === 3 && rk.dias_sem_registro === 0 && rk.sequencia === 3, "features: 3 dias na janela, registrou ontem, sequência de 3");
+  check(Number(rk.adesao_dieta) === 0.3143, "adesão = refeições seguidas / (previstas por dia × 7)");
+  // mesma conta em JS, com os coeficientes do modelo ativo
+  const m = (await db.query("select * from modelo_risco where ativo")).rows[0];
+  const prim = (await db.query("select min(dia) d from registros_dia where aluno_id=$1 and dia >= current_date - 400", [A])).rows[0].d;
+  const ontem = (await db.query("select current_date - 1 d")).rows[0].d;
+  const dd = Math.round((ontem - prim) / 864e5);
+  const tem = async t => (await db.query("select count(*)::int n from vinculos where aluno_id=$1 and tipo=$2 and status='ativo'", [A, t])).rows[0].n > 0 ? 1 : 0;
+  const f = {semanas_de_vida: Math.floor(dd / 7) + 1, dias_registrados: 3, tendencia_dias: dd >= 7 ? 3 : 0, dias_sem_registro: 0,
+    sequencia_fim_semana: 3, adesao_dieta: 11 / 35, treinos_semana: 1, cardio_minutos: 20, tem_personal: await tem("personal"), tem_nutri: await tem("nutri")};
+  const z = Number(m.intercepto) + m.features.reduce((s, e) => s + e.coef * (f[e.f] - e.media) / e.desvio, 0);
+  const prob = 1 / (1 + Math.exp(-z));
+  check(Math.abs(Number(rk.prob) - prob) < 1e-3, `probabilidade igual à do modelo (banco ${rk.prob}, JS ${prob.toFixed(4)})`);
+  const fx = prob >= Number(m.limiar_alto) ? "alto" : prob >= Number(m.limiar_medio) ? "medio" : "baixo";
+  check(rk.faixa === fx && rk.modelo === m.versao, "faixa de risco segue os limiares do modelo");
+  check((await rows(Q, "select * from risco_alunos()")).length === 0, "risco: outro personal não vê o aluno");
+  check((await rows(A, "select * from risco_alunos()")).length === 0, "risco: aluno não vê lista de risco");
+  check((await rows(X, "select * from risco_alunos()")).length === 0, "risco: admin não vê aluno por aluno");
+  await fails(P, "select * from modelo_risco", "app não lê a tabela do modelo direto");
+  await fails(P, "insert into modelo_risco(versao, intercepto, features, limiar_alto, limiar_medio) values ('x', 0, '[]', .5, .2)", "app não grava modelo");
+  await fails(P, "select * from risco_calcular(array[$1]::uuid[])", "função interna risco_calcular não é chamada pelo app", [B]);
+  await fails(P, "select retencao_admin()", "retenção da base é só do admin");
+  const ra = (await rows(X, "select retencao_admin() r"))[0].r;
+  check(ra.alunos >= 1 && ra.risco && ra.modelo.versao === m.versao, "admin vê a retenção da base e o modelo ativo");
+  check(ra.coortes.every(c => c.alunos >= 3) && !JSON.stringify(ra).includes(A), "admin vê só números: sem id e sem grupo com menos de 3 alunos");
+}
+
 // fase 2: avaliação física com laudo
 await as(P, "insert into storage.objects(bucket_id, name) values ('laudos', $1)", [A + "/laudo-1.jpg"]);
 await fails(P, "insert into storage.objects(bucket_id, name) values ('laudos', $1)", "personal não envia laudo de aluno sem vínculo", [B + "/laudo.jpg"]);

@@ -14,7 +14,9 @@ analytics/databricks/
 │   ├── 02_prata.py           # limpa, tipa, deduplica, pseudonimiza; separa rejeitados
 │   ├── 03_ouro.py            # modelo estrela: dimensões e fatos diários
 │   ├── 04_kpis.py            # KPIs por aluno/semana, por personal, base e retenção por coorte
-│   └── 05_qualidade.py       # checagens (falham o job) + histórico de qualidade
+│   ├── 05_qualidade.py       # checagens (falham o job) + histórico de qualidade
+│   ├── 06_jornada_funil.py   # sessões, funil, jornada, notificações, tagueamento
+│   └── 08_retencao.py        # coortes, sobrevivência, modelo de risco de abandono (vai para o app)
 └── tests/                    # roda o pipeline inteiro localmente com PySpark
 ```
 
@@ -26,6 +28,7 @@ analytics/databricks/
 | **prata** `foco_fit_prata` | `eventos`, `eventos_rejeitados`, `alunos`, `profissionais`, `vinculos` | tipos do contrato, props em colunas, dedupe por id e por conteúdo, `aluno_hash` = SHA-256(sal + id), nascimento vira ano e faixa etária, texto das promessas descartado |
 | **ouro** `foco_fit_ouro` | `dim_data`, `dim_aluno`, `dim_profissional`, `dim_tipo_treino`, `fato_refeicao`, `fato_treino_dia`, `fato_cardio_dia`, `fato_agua_dia`, `fato_peso_dia`, `fato_aluno_dia` | modelo estrela; desfeitos já descontados; tudo com `_origem` |
 | **ouro (produto digital)** | `jornada_sessao`, `funil_ativacao`, `jornada_transicoes`, `jornada_caminhos`, `notificacao_efeito`, `notificacao_atribuicao`, `atrito_registro`, `tagueamento_qualidade`, `tagueamento_checagens` | sessões, funil de ativação, caminhos e transições entre eventos, efeito das notificações, sinais de atrito e validação do plano de tags (notebook `06_jornada_funil.py`) |
+| **ouro (retenção)** | `retencao_aluno`, `retencao_coorte_mes`, `retencao_sobrevivencia`, `retencao_segmento_resumo`, `churn_base_modelo`, `churn_modelo_metricas`, `churn_modelo_coeficientes`, `churn_decis`, `churn_risco_atual` | coortes, Kaplan-Meier por segmento, regressão logística com separação no tempo e risco atual de cada aluno (notebook `08_retencao.py`) |
 | **ouro (KPIs)** | `kpi_aluno_semana`, `kpi_profissional_semana`, `kpi_semana`, `kpi_retencao_coorte`, `qualidade_execucoes` | adesão à dieta, taxa de troca, treinos/semana, cardio, hidratação, dias registrados, sequência, variação de peso (4 sem.), retenção D7/D30 |
 
 ```
@@ -37,8 +40,9 @@ analytics/databricks/
 ```
 
 As escolhas onde o catálogo de KPIs deixa espaço (semana parcial, hidratação, sequência,
-retenção exata no dia N) estão no topo de `04_kpis.py`. `prob_desistencia` e `em_risco` ficam
-vazios até o modelo da disciplina de Machine Learning gravar a previsão.
+retenção exata no dia N) estão no topo de `04_kpis.py`. A previsão de abandono de cada aluno
+fica em `churn_risco_atual` (notebook 08); `prob_desistencia` e `em_risco` de `kpi_aluno_semana`
+continuam como colunas reservadas.
 
 **LGPD:** o lakehouse nunca recebe nome, e-mail nem código de vínculo; aluno e profissional
 aparecem só como hash com sal secreto. `05_qualidade.py` falha o job se alguma coluna de
@@ -71,7 +75,7 @@ Vale Parquet ou CSV, como arquivo único (`eventos.parquet`), em partes (`evento
 ou em pasta (`eventos/`).
 
 ### 4. Rodar
-**Opção A, tudo pelo navegador:** abra os notebooks `01` a `06` em ordem e clique em **Run all**
+**Opção A, tudo pelo navegador:** abra os notebooks `01` a `06` e depois o `08`, em ordem, e clique em **Run all**
 em cada um (escolha *Serverless* como computação). Para criar o job agendado, abra a pasta
 `analytics/databricks` no Git folder, clique no `databricks.yml` e use **Deploy** no painel do
 bundle; depois **Run** no job `foco_fit_lakehouse`.
@@ -105,6 +109,22 @@ caminhos, efeito das notificações, atrito e qualidade das tags. As perguntas d
 avulso para o SQL Editor (sessionização com LAG, funil estrito, retenção em PIVOT, gaps and
 islands, comparação entre builds), estão em [`sql/case_funil_jornada.sql`](sql/case_funil_jornada.sql).
 Diferente do `05`, um alerta de tagueamento não derruba o job: vira achado em `tagueamento_checagens`.
+
+### 7. Retenção e risco de abandono (e o modelo dentro do app)
+`08_retencao.py` responde três perguntas: quanto de cada turma continua usando semana a semana
+(coortes), quando e quem abandona (Kaplan-Meier com censura, por acompanhamento, primeira semana e
+plataforma) e quem vai sumir nas próximas 2 semanas (regressão logística treinada nas semanas antigas
+e medida nas recentes, comparada com a regra simples "dias sem registrar").
+
+As features do modelo são só as que o app consegue calcular com o que já guarda (`registros_dia`),
+com as mesmas definições da função `risco_alunos()` do Supabase
+([`20261202000001_retencao.sql`](../../supabase/migrations/20261202000001_retencao.sql)). No fim, o
+notebook grava `modelo/modelo_risco.sql` no volume: colado no SQL Editor do Supabase, ele troca o
+modelo ativo e cada personal e nutricionista passa a ver, na lista de alunos, o risco de abandono e
+o principal motivo. O admin vê só números agregados da base (grupos com menos de 3 alunos ficam de
+fora). Com MLflow disponível, as métricas de cada treino ficam registradas no experimento do notebook.
+
+Os gráficos (coortes, sobrevivência, sequência × risco e decis do modelo) ficam em `graficos/` no volume.
 
 ---
 

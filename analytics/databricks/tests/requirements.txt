@@ -2,3 +2,5 @@ pyspark==4.0.1
 pandas
 pyarrow
 pytest
+scikit-learn
+matplotlib
